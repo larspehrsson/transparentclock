@@ -172,6 +172,12 @@ jobs:
           # A full release marked Latest, not a pre-release: GitHub leaves pre-releases out of the
           # repository page's Latest release, so its version wouldn't link to the downloads.
           gh release edit latest --prerelease=false --latest --title "Latest build ($VERSION, $(LC_ALL=C date -u '+%b %-d, %Y'))" --notes "$notes"
+          # GitHub dates a release by when it was first published, which editing it doesn't change,
+          # so the repository page called every build as old as the first. A draft published again
+          # is dated now (for a second its files are a draft's: an update check then comes again
+          # later). Published again whatever the first command did, so it's never left a draft.
+          gh release edit latest --draft=true >/dev/null || true
+          gh release edit latest --draft=false --latest
 
       - name: Publish the tagged release
         if: startsWith(github.ref, 'refs/tags/v')
