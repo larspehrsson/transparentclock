@@ -1,6 +1,8 @@
 import AppKit
 import Combine
 
+/// App-wide settings. Per-clock settings (time zone, format, size, color, position…) live in
+/// `ClockConfig`, managed by `ClockManager`.
 class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
 
@@ -14,23 +16,8 @@ class SettingsManager: ObservableObject {
         return max(0.0, min(5.0, value))
     }
 
-    @Published var use12HourClock: Bool {
-        didSet { UserDefaults.standard.set(use12HourClock, forKey: "use12HourClock") }
-    }
-    @Published var fractionDigits: Int {
-        didSet { UserDefaults.standard.set(fractionDigits, forKey: "fractionDigits") }
-    }
-    @Published var timeZoneIdentifier: String {
-        didSet { UserDefaults.standard.set(timeZoneIdentifier, forKey: "timeZoneIdentifier") }
-    }
-    @Published var isAlwaysOnTop: Bool {
-        didSet { UserDefaults.standard.set(isAlwaysOnTop, forKey: "isAlwaysOnTop") }
-    }
     @Published var showInMenuBar: Bool {
         didSet { UserDefaults.standard.set(showInMenuBar, forKey: "showInMenuBar") }
-    }
-    @Published var fontSize: Double {
-        didSet { UserDefaults.standard.set(fontSize, forKey: "fontSize") }
     }
     @Published var pauseOnGlobalClickEnabled: Bool {
         didSet { UserDefaults.standard.set(pauseOnGlobalClickEnabled, forKey: "pauseOnGlobalClickEnabled") }
@@ -45,17 +32,9 @@ class SettingsManager: ObservableObject {
             UserDefaults.standard.set(pauseOnGlobalClickDuration, forKey: "pauseOnGlobalClickDuration")
         }
     }
+    /// Standard titled windows (for screen-sharing pickers) instead of borderless overlays.
     @Published var shareFriendlyWindow: Bool {
         didSet { UserDefaults.standard.set(shareFriendlyWindow, forKey: "shareFriendlyWindow") }
-    }
-    @Published var useNamedColor: Bool {
-        didSet { UserDefaults.standard.set(useNamedColor, forKey: "useNamedColor") }
-    }
-    @Published var namedColorIndex: Int {
-        didSet { UserDefaults.standard.set(namedColorIndex, forKey: "namedColorIndex") }
-    }
-    @Published var backgroundOpacity: Double {
-        didSet { UserDefaults.standard.set(backgroundOpacity, forKey: "backgroundOpacity") }
     }
     @Published var ntpHourlyCheckEnabled: Bool {
         didSet { UserDefaults.standard.set(ntpHourlyCheckEnabled, forKey: "ntpHourlyCheckEnabled") }
@@ -76,31 +55,11 @@ class SettingsManager: ObservableObject {
             UserDefaults.standard.set(ntpThresholdSeconds, forKey: "ntpThresholdSeconds")
         }
     }
-    @Published var rotation: Double {
-        didSet { UserDefaults.standard.set(rotation, forKey: "rotation") }
-    }
-    @Published var windowOriginSaved: Bool {
-        didSet { UserDefaults.standard.set(windowOriginSaved, forKey: "windowOriginSaved") }
-    }
-    @Published var windowOriginX: Double {
-        didSet { UserDefaults.standard.set(windowOriginX, forKey: "windowOriginX") }
-    }
-    @Published var windowOriginY: Double {
-        didSet { UserDefaults.standard.set(windowOriginY, forKey: "windowOriginY") }
-    }
 
     private init() {
-        self.use12HourClock = UserDefaults.standard.bool(forKey: "use12HourClock")
-        self.fractionDigits = UserDefaults.standard.integer(forKey: "fractionDigits")
-        self.timeZoneIdentifier = UserDefaults.standard.string(forKey: "timeZoneIdentifier") ?? "system"
-        self.isAlwaysOnTop = UserDefaults.standard.bool(forKey: "isAlwaysOnTop")
         self.showInMenuBar = UserDefaults.standard.bool(forKey: "showInMenuBar")
-        self.fontSize = UserDefaults.standard.double(forKey: "fontSize")
         self.pauseOnGlobalClickEnabled = UserDefaults.standard.bool(forKey: "pauseOnGlobalClickEnabled")
         self.shareFriendlyWindow = UserDefaults.standard.bool(forKey: "shareFriendlyWindow")
-        self.useNamedColor = UserDefaults.standard.bool(forKey: "useNamedColor")
-        self.namedColorIndex = UserDefaults.standard.integer(forKey: "namedColorIndex")
-        self.backgroundOpacity = UserDefaults.standard.double(forKey: "backgroundOpacity")
         self.ntpHourlyCheckEnabled = UserDefaults.standard.bool(forKey: "ntpHourlyCheckEnabled")
         let savedPauseDuration = UserDefaults.standard.object(forKey: "pauseOnGlobalClickDuration") as? Double
         self.pauseOnGlobalClickDuration = SettingsManager.clampPauseDuration(savedPauseDuration ?? 0.25)
@@ -108,10 +67,80 @@ class SettingsManager: ObservableObject {
         self.ntpServers = UserDefaults.standard.stringArray(forKey: "ntpServers") ?? ["time.apple.com", "pool.ntp.org"]
         let savedThreshold = UserDefaults.standard.object(forKey: "ntpThresholdSeconds") as? Double
         self.ntpThresholdSeconds = SettingsManager.clampThreshold(savedThreshold ?? 0.5)
-        self.rotation = UserDefaults.standard.double(forKey: "rotation")
-        self.windowOriginSaved = UserDefaults.standard.bool(forKey: "windowOriginSaved")
-        self.windowOriginX = UserDefaults.standard.object(forKey: "windowOriginX") as? Double ?? .nan
-        self.windowOriginY = UserDefaults.standard.object(forKey: "windowOriginY") as? Double ?? .nan
+    }
+}
+
+/// Wires app-wide settings to the clocks, the menu bar item, click-pause and time sync.
+final class AppController {
+    static let shared = AppController()
+
+    private let settings = SettingsManager.shared
+    private let menuBar = MenuBarController()
+    private var cancellables: Set<AnyCancellable> = []
+
+    func start() {
+        let timeSync = TimeSyncManager.shared
+        timeSync.hourlyCheckEnabled = settings.ntpHourlyCheckEnabled
+        timeSync.serverHost = settings.ntpServerHost
+        timeSync.thresholdSeconds = settings.ntpThresholdSeconds
+        timeSync.checkNow(alwaysNotify: false)
+
+        let clickPause = ClickPauseManager.shared
+        clickPause.setPauseDuration(settings.pauseOnGlobalClickDuration)
+        clickPause.setEnabled(settings.pauseOnGlobalClickEnabled)
+
+        ClockManager.shared.showWindows()
+        applyRunMode()
+        NSApp.presentationOptions = NSApp.presentationOptions.subtracting([.autoHideMenuBar])
+
+        // @Published publishes before the value is stored, so use the emitted value
+        // (or hop to the next run loop turn) rather than reading the property.
+        settings.$showInMenuBar.dropFirst().removeDuplicates()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.applyRunMode() } }
+            .store(in: &cancellables)
+        settings.$shareFriendlyWindow.dropFirst().removeDuplicates()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.applyRunMode() } }
+            .store(in: &cancellables)
+        settings.$pauseOnGlobalClickEnabled.dropFirst()
+            .sink { ClickPauseManager.shared.setEnabled($0) }
+            .store(in: &cancellables)
+        settings.$pauseOnGlobalClickDuration.dropFirst()
+            .sink { ClickPauseManager.shared.setPauseDuration($0) }
+            .store(in: &cancellables)
+        settings.$ntpHourlyCheckEnabled.dropFirst()
+            .sink { TimeSyncManager.shared.hourlyCheckEnabled = $0 }
+            .store(in: &cancellables)
+        settings.$ntpServerHost.dropFirst()
+            .sink { TimeSyncManager.shared.serverHost = $0 }
+            .store(in: &cancellables)
+        settings.$ntpThresholdSeconds.dropFirst()
+            .sink { TimeSyncManager.shared.thresholdSeconds = $0 }
+            .store(in: &cancellables)
+    }
+
+    /// Applies window style and Dock/menu bar mode. The standard (screen sharing) window
+    /// forces a regular Dock app so meeting apps can list it.
+    func applyRunMode() {
+        let wantsAccessory = settings.shareFriendlyWindow ? false : settings.showInMenuBar
+        let clocks = ClockManager.shared
+        clocks.applyStyleToAll()
+
+        let desiredPolicy: NSApplication.ActivationPolicy = wantsAccessory ? .accessory : .regular
+        if NSApp.activationPolicy() != desiredPolicy {
+            NSApp.setActivationPolicy(desiredPolicy)
+        }
+        if wantsAccessory {
+            menuBar.start()
+        } else {
+            menuBar.stop()
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        clocks.orderFrontAll()
+
+        // The default View menu only makes sense for the standard window
+        if let viewItem = NSApp.mainMenu?.item(withTitle: "View") {
+            viewItem.isHidden = !settings.shareFriendlyWindow
+        }
     }
 }
 
@@ -121,114 +150,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Create the updater at launch so Sparkle's scheduled background checks run.
         _ = AppUpdater.shared
+        AppController.shared.start()
+        // With Settings as its only scene, SwiftUI opens the Settings window at launch; the
+        // clocks are the app's windows, so close it (it opens normally from the menus).
+        DispatchQueue.main.async {
+            NSApp.windows
+                .filter { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
+                .forEach { $0.close() }
+        }
     }
 
+    /// Clicking the Dock icon brings the clocks back (e.g. after closing the last one).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let manager = ClockManager.shared
+        // If every clock is disabled, bring back the active one rather than showing nothing.
+        if !manager.clocks.contains(where: { $0.config.isEnabled }) {
+            manager.activeClock.config.isEnabled = true
+        }
+        manager.orderFrontAll()
+        return true
+    }
+
+    /// The app lives in its clock windows; closing them shouldn't quit it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     /// Provides a custom Dock menu mirroring key actions from the app.
-    /// - Parameter sender: The application instance.
-    /// - Returns: An `NSMenu` for the Dock tile.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
 
         let isDockMode = (NSApp.activationPolicy() == .regular)
-        let toggle = NSMenuItem(title: isDockMode ? "Show in Menu Bar (hide Dock)" : "Show in Dock",
-                                action: #selector(toggleRunMode), keyEquivalent: "")
-        toggle.target = self
-        menu.addItem(toggle)
+        menu.addItem(ActionMenuItem(isDockMode ? "Show in Menu Bar (hide Dock)" : "Show in Dock") { [settings] in
+            settings.showInMenuBar.toggle()
+        })
+        menu.addItem(.separator())
 
-        menu.addItem(NSMenuItem.separator())
+        ClockMenus.clockListItems().forEach(menu.addItem)
+        menu.addItem(.separator())
 
-        let copy = NSMenuItem(title: "Copy Current Time", action: #selector(copyCurrentTime), keyEquivalent: "")
-        copy.target = self
-        menu.addItem(copy)
-
-        let alwaysOnTop = settings.isAlwaysOnTop
-        let alwaysItem = NSMenuItem(title: "Always on top", action: #selector(toggleAlwaysOnTop), keyEquivalent: "")
-        alwaysItem.state = alwaysOnTop ? .on : .off
-        alwaysItem.target = self
-        menu.addItem(alwaysItem)
-
-        let pauseOnClick = settings.pauseOnGlobalClickEnabled
         let pauseMs = Int(round(settings.pauseOnGlobalClickDuration * 1000))
-        let pauseItem = NSMenuItem(title: "Pause \(pauseMs) ms on click", action: #selector(togglePauseOnClick), keyEquivalent: "")
-        pauseItem.state = pauseOnClick ? .on : .off
-        pauseItem.target = self
-        menu.addItem(pauseItem)
+        menu.addItem(ActionMenuItem("Pause \(pauseMs) ms on click", checked: settings.pauseOnGlobalClickEnabled) { [settings] in
+            settings.pauseOnGlobalClickEnabled.toggle()
+        })
+        menu.addItem(.separator())
 
-        let rotateItem = NSMenuItem(title: "Rotate", action: #selector(rotate), keyEquivalent: "")
-        rotateItem.target = self
-        menu.addItem(rotateItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let updates = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
-        updates.target = self
-        updates.isEnabled = AppUpdater.shared.canCheckForUpdates
-        menu.addItem(updates)
-
-        let quit = NSMenuItem(title: "Quit TransparentClock", action: #selector(quitApp), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
-
+        menu.addItem(ActionMenuItem("Check for Updates…", enabled: AppUpdater.shared.canCheckForUpdates) {
+            AppUpdater.shared.checkForUpdates()
+        })
+        menu.addItem(ActionMenuItem("Quit TransparentClock", key: "q") { NSApp.terminate(nil) })
         return menu
-    }
-
-    /// Toggles between Dock app and Menu Bar accessory activation policies.
-    @objc private func toggleRunMode() {
-        settings.showInMenuBar.toggle()
-        DispatchQueue.main.async {
-            let desiredPolicy: NSApplication.ActivationPolicy = self.settings.shareFriendlyWindow ? .regular : (self.settings.showInMenuBar ? .accessory : .regular)
-            NSApp.setActivationPolicy(desiredPolicy)
-            if let w = NSApplication.shared.windows.first {
-                if desiredPolicy == .regular {
-                    w.makeKeyAndOrderFront(nil)
-                    NSApp.activate(ignoringOtherApps: true)
-                } else {
-                    w.orderFrontRegardless()
-                }
-            }
-        }
-    }
-
-    /// Toggles the window's always-on-top state from the Dock menu.
-    @objc private func toggleAlwaysOnTop() {
-        settings.isAlwaysOnTop.toggle()
-        if let window = NSApplication.shared.windows.first {
-            if settings.shareFriendlyWindow {
-                window.level = .normal
-            } else {
-                window.level = settings.isAlwaysOnTop ? .floating : .normal
-            }
-        }
-    }
-
-    /// Toggles the pause-on-global-click preference from the Dock menu.
-    @objc private func togglePauseOnClick() {
-        settings.pauseOnGlobalClickEnabled.toggle()
-    }
-
-    @objc private func rotate() {
-        let rotations = [0.0, 90.0, 180.0, 270.0]
-        let currentRotation = settings.rotation
-        let currentIndex = rotations.firstIndex(of: currentRotation) ?? 0
-        let nextIndex = (currentIndex + 1) % rotations.count
-        settings.rotation = rotations[nextIndex]
-    }
-
-    /// Copies the current time to the clipboard using the configured format and time zone.
-    @objc private func copyCurrentTime() {
-        TimeFormatHelper.copyToClipboard(
-            use12HourClock: settings.use12HourClock,
-            fractionDigits: settings.fractionDigits,
-            timeZoneIdentifier: settings.timeZoneIdentifier
-        )
-    }
-
-    @objc private func checkForUpdates() {
-        AppUpdater.shared.checkForUpdates()
-    }
-
-    /// Quits the application.
-    @objc private func quitApp() {
-        NSApp.terminate(nil)
     }
 }

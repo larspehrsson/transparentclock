@@ -2,6 +2,8 @@ import Foundation
 import UserNotifications
 
 final class TimeSyncManager: ObservableObject {
+    static let shared = TimeSyncManager()
+
     @Published var hourlyCheckEnabled: Bool = true {
         didSet { configureTimer() }
     }

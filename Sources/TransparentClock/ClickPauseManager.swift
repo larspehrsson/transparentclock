@@ -2,6 +2,9 @@ import AppKit
 import Combine
 
 final class ClickPauseManager: ObservableObject {
+    /// Shared by every clock window.
+    static let shared = ClickPauseManager()
+
     @Published var pausedUntil: Date = .distantPast
 
     private var globalMonitor: Any?

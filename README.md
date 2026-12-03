@@ -2,6 +2,8 @@
 
 Simple, borderless macOS clock you can place anywhere on screen.
 
+![Four clocks in different time zones, each showing its zone after the time](docs/screenshots/clocks.png)
+
 ## Install
 
 Download `TransparentClock-<version>.zip` (or the `.dmg`) from the [latest release](https://github.com/larspehrsson/transparentclock/releases/latest), unzip it and move `TransparentClock.app` to `/Applications`. Builds from `main` are published to the [`latest` pre-release](https://github.com/larspehrsson/transparentclock/releases/tag/latest).
@@ -52,11 +54,25 @@ The app updates itself (via [Sparkle](https://sparkle-project.org)): use **Check
 - Tip: Disable `Appearance` → `Show in menu bar (hide Dock)` when sharing a specific window so it appears in the picker.
 - While in this windowed mode you can resize the window and the font will automatically scale to fit.
 
+**Multiple Clocks**
+
+- `File` → `New Clock` (`Cmd + N`) opens another clock with the same settings, just below the current one; `New Clock in Time Zone` picks its zone up front.
+- Each clock has its own time zone, format, size, color, background, rotation, always-on-top and position.
+- Right-click (or Control-click) a clock for all of its settings. The `Appearance` and `Settings` menus act on the clock you last clicked.
+- Settings → Clocks lists every clock: add (+), delete (−), rename, and edit each one.
+
+  ![Settings → Clocks](docs/screenshots/settings-clocks.png)
+
+- Uncheck a clock (in Settings → Clocks, or `Enabled` in its menu) to hide it without losing its settings. `File` → `Disable Clock` and the close button of a standard window do the same. `Delete This Clock` (or `File` → `Delete Clock`) removes it.
+- The Dock menu and the menu bar menu have a submenu per clock. In menu bar mode the menu bar shows the first enabled clock.
+- Existing single-clock settings are carried over as the first clock.
+
 **Time Zone**
 
-- When running in the Menu Bar, click the clock to pick a time zone.
+- Pick a clock's time zone from its right-click menu, `Appearance` → `Time Zone`, or Settings → Clocks.
 - Presets include common zones and a list grouped by GMT offset.
 - Default uses the system time zone; the current selection is shown in menus.
+- `Show Time Zone` adds the zone after the time: an abbreviation (`EST`, or `GMT+1` where there is no common one), the UTC offset (`UTC+5:30`), the city (`Tokyo`), or the clock's own name (`Name…`). The label is also included when copying the time.
 
 **Time Sync Alert**
 
@@ -121,6 +137,6 @@ The Sparkle key pair is kept in the login keychain under the account `transparen
 
 ```shell
 swift package resolve
-k=$(mktemp) && .build/artifacts/sparkle/Sparkle/bin/generate_keys --account transparentclock -x "$k" \
-  && gh secret set SPARKLE_PRIVATE_KEY < "$k"; rm -f "$k"
+d=$(mktemp -d) && .build/artifacts/sparkle/Sparkle/bin/generate_keys --account transparentclock -x "$d/key" \
+  && gh secret set SPARKLE_PRIVATE_KEY < "$d/key"; rm -rf "$d"
 ```
